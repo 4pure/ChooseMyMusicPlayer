@@ -114,6 +114,12 @@ public class AppDelegate: NSObject, NSApplicationDelegate {
     return false
   }
 
+  public func applicationDidBecomeActive(_ notification: Notification) {
+    guard settingsVisible else { return }
+    settingsViewController?.reloadFromDelegate()
+    restartMediaKeyTapIfReady()
+  }
+
   public func applicationDidResignActive(_ notification: Notification) {
     guard settingsVisible else { return }
     if settingsViewController?.hasOpenPanel == true { return }
@@ -191,7 +197,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = ViewController()
     controller.delegate = self
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 440, height: 220),
+      contentRect: NSRect(x: 0, y: 0, width: 440, height: 280),
       styleMask: [.titled, .closable],
       backing: .buffered,
       defer: false
@@ -257,16 +263,29 @@ public class AppDelegate: NSObject, NSApplicationDelegate {
     settingsViewController?.reloadFromDelegate()
   }
 
-  var hasMediaKeyPermissions: Bool {
-    mediaKeyTap.hasRequiredPermissions
+  var hasInputMonitoringPermission: Bool {
+    mediaKeyTap.hasInputMonitoringPermission
   }
 
-  func requestMediaKeyPermissions() {
-    mediaKeyTap.requestPermissions(forceGuidance: true)
-    if ignoreMediaKey, mediaKeyTap.hasRequiredPermissions {
-      _ = mediaKeyTap.start()
-    }
+  var hasAccessibilityPermission: Bool {
+    mediaKeyTap.hasAccessibilityPermission
+  }
+
+  func requestInputMonitoringPermission() {
+    mediaKeyTap.requestInputMonitoringPermission()
+    restartMediaKeyTapIfReady()
     settingsViewController?.reloadFromDelegate()
+  }
+
+  func requestAccessibilityPermission() {
+    mediaKeyTap.requestAccessibilityPermission()
+    restartMediaKeyTapIfReady()
+    settingsViewController?.reloadFromDelegate()
+  }
+
+  private func restartMediaKeyTapIfReady() {
+    guard ignoreMediaKey, mediaKeyTap.hasRequiredPermissions else { return }
+    _ = mediaKeyTap.start()
   }
 
   /// Ignore mode: never launch / never forward. Steal Now Playing with

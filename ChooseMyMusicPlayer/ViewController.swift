@@ -14,11 +14,13 @@ protocol SettingsViewDelegate: AnyObject {
   var playerPreset: MusicPlayerPreset { get }
   var customPlayerAppPath: String? { get }
   var playerApp: String { get }
-  var hasMediaKeyPermissions: Bool { get }
+  var hasInputMonitoringPermission: Bool { get }
+  var hasAccessibilityPermission: Bool { get }
 
   func applyPlayerPreset(_ preset: MusicPlayerPreset, customPath: String?)
   func setIgnoreMediaKey(_ value: Bool)
-  func requestMediaKeyPermissions()
+  func requestInputMonitoringPermission()
+  func requestAccessibilityPermission()
 }
 
 @MainActor
@@ -35,17 +37,49 @@ public final class ViewController: NSViewController {
     target: nil,
     action: nil
   )
-  private let permissionStatusLabel = NSTextField(labelWithString: "")
-  private let permissionButton = NSButton(title: "获取权限…", target: nil, action: nil)
+
+  private let inputMonitoringStatusLabel = NSTextField(labelWithString: "")
+  private let inputMonitoringButton = NSButton(title: "请求权限", target: nil, action: nil)
+  private let accessibilityStatusLabel = NSTextField(labelWithString: "")
+  private let accessibilityButton = NSButton(title: "请求权限", target: nil, action: nil)
+
+  private var becomeActiveObserver: NSObjectProtocol?
 
   public override func loadView() {
-    view = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 220))
+    view = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 280))
   }
 
   public override func viewDidLoad() {
     super.viewDidLoad()
     buildUI()
     reloadFromDelegate()
+  }
+
+  public override func viewWillAppear() {
+    super.viewWillAppear()
+    refreshPermissionStatus()
+  }
+
+  public override func viewDidAppear() {
+    super.viewDidAppear()
+    guard becomeActiveObserver == nil else { return }
+    becomeActiveObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor in
+        self?.refreshPermissionStatus()
+      }
+    }
+  }
+
+  public override func viewWillDisappear() {
+    super.viewWillDisappear()
+    if let becomeActiveObserver {
+      NotificationCenter.default.removeObserver(becomeActiveObserver)
+      self.becomeActiveObserver = nil
+    }
   }
 
   func reloadFromDelegate() {
@@ -56,12 +90,18 @@ public final class ViewController: NSViewController {
   }
 
   private func refreshPermissionStatus() {
-    let granted = delegate?.hasMediaKeyPermissions == true
-    permissionStatusLabel.stringValue =
-      granted
-      ? "权限状态：输入监控与辅助功能已允许"
-      : "权限状态：屏蔽媒体键需要「输入监控」和「辅助功能」"
-    permissionButton.title = granted ? "重新检查权限…" : "获取权限…"
+    let listenOK = delegate?.hasInputMonitoringPermission == true
+    let axOK = delegate?.hasAccessibilityPermission == true
+
+    inputMonitoringStatusLabel.stringValue =
+      listenOK ? "输入监控：已允许" : "输入监控：未允许（屏蔽媒体键需要）"
+    inputMonitoringButton.title = listenOK ? "重新检查" : "请求权限"
+    inputMonitoringButton.isEnabled = true
+
+    accessibilityStatusLabel.stringValue =
+      axOK ? "辅助功能：已允许" : "辅助功能：未允许（屏蔽媒体键需要）"
+    accessibilityButton.title = axOK ? "重新检查" : "请求权限"
+    accessibilityButton.isEnabled = true
   }
 
   private func buildUI() {
@@ -92,17 +132,16 @@ public final class ViewController: NSViewController {
     ignoreCheckbox.action = #selector(onToggleIgnore(_:))
     view.addSubview(ignoreCheckbox)
 
-    permissionStatusLabel.font = .systemFont(ofSize: 11)
-    permissionStatusLabel.textColor = .secondaryLabelColor
-    permissionStatusLabel.lineBreakMode = .byTruncatingTail
-    permissionStatusLabel.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(permissionStatusLabel)
-
-    permissionButton.bezelStyle = .rounded
-    permissionButton.translatesAutoresizingMaskIntoConstraints = false
-    permissionButton.target = self
-    permissionButton.action = #selector(onPressPermission(_:))
-    view.addSubview(permissionButton)
+    configurePermissionRow(
+      statusLabel: inputMonitoringStatusLabel,
+      button: inputMonitoringButton,
+      action: #selector(onPressInputMonitoring(_:))
+    )
+    configurePermissionRow(
+      statusLabel: accessibilityStatusLabel,
+      button: accessibilityButton,
+      action: #selector(onPressAccessibility(_:))
+    )
 
     NSLayoutConstraint.activate([
       playerTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
@@ -125,15 +164,44 @@ public final class ViewController: NSViewController {
         lessThanOrEqualTo: view.trailingAnchor, constant: -20),
       ignoreCheckbox.topAnchor.constraint(equalTo: pathLabel.bottomAnchor, constant: 16),
 
-      permissionStatusLabel.leadingAnchor.constraint(equalTo: playerTitle.leadingAnchor),
-      permissionStatusLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: permissionButton.leadingAnchor, constant: -10),
-      permissionStatusLabel.centerYAnchor.constraint(equalTo: permissionButton.centerYAnchor),
+      inputMonitoringStatusLabel.leadingAnchor.constraint(equalTo: playerTitle.leadingAnchor),
+      inputMonitoringStatusLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: inputMonitoringButton.leadingAnchor, constant: -10),
+      inputMonitoringStatusLabel.centerYAnchor.constraint(
+        equalTo: inputMonitoringButton.centerYAnchor),
 
-      permissionButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-      permissionButton.topAnchor.constraint(equalTo: ignoreCheckbox.bottomAnchor, constant: 12),
-      permissionButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+      inputMonitoringButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+      inputMonitoringButton.topAnchor.constraint(
+        equalTo: ignoreCheckbox.bottomAnchor, constant: 16),
+
+      accessibilityStatusLabel.leadingAnchor.constraint(equalTo: playerTitle.leadingAnchor),
+      accessibilityStatusLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: accessibilityButton.leadingAnchor, constant: -10),
+      accessibilityStatusLabel.centerYAnchor.constraint(equalTo: accessibilityButton.centerYAnchor),
+
+      accessibilityButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+      accessibilityButton.topAnchor.constraint(
+        equalTo: inputMonitoringButton.bottomAnchor, constant: 10),
+      accessibilityButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
     ])
+  }
+
+  private func configurePermissionRow(
+    statusLabel: NSTextField,
+    button: NSButton,
+    action: Selector
+  ) {
+    statusLabel.font = .systemFont(ofSize: 11)
+    statusLabel.textColor = .secondaryLabelColor
+    statusLabel.lineBreakMode = .byTruncatingTail
+    statusLabel.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(statusLabel)
+
+    button.bezelStyle = .rounded
+    button.translatesAutoresizingMaskIntoConstraints = false
+    button.target = self
+    button.action = action
+    view.addSubview(button)
   }
 
   private func rebuildPlayerPopup() {
@@ -212,9 +280,23 @@ public final class ViewController: NSViewController {
     delegate?.setIgnoreMediaKey(sender.state == .on)
   }
 
-  @objc private func onPressPermission(_ sender: NSButton) {
+  @objc private func onPressInputMonitoring(_ sender: NSButton) {
     guard !hasOpenPanel else { return }
-    delegate?.requestMediaKeyPermissions()
+    if delegate?.hasInputMonitoringPermission == true {
+      refreshPermissionStatus()
+      return
+    }
+    delegate?.requestInputMonitoringPermission()
+    refreshPermissionStatus()
+  }
+
+  @objc private func onPressAccessibility(_ sender: NSButton) {
+    guard !hasOpenPanel else { return }
+    if delegate?.hasAccessibilityPermission == true {
+      refreshPermissionStatus()
+      return
+    }
+    delegate?.requestAccessibilityPermission()
     refreshPermissionStatus()
   }
 }

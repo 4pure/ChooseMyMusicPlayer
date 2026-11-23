@@ -15,7 +15,6 @@ import CoreGraphics
 final class MediaKeyTap {
   private var tap: CFMachPort?
   private var runLoopSource: CFRunLoopSource?
-  private var permissionPrompted = false
 
   private static let systemDefinedRaw: UInt32 = 14  // NX_SYSDEFINED
   private static let mediaKeyCodes: Set<Int> = [
@@ -26,30 +25,42 @@ final class MediaKeyTap {
     20,  // NX_KEYTYPE_REWIND
   ]
 
-  var hasRequiredPermissions: Bool {
-    CGPreflightListenEventAccess() && AXIsProcessTrusted()
+  var hasInputMonitoringPermission: Bool {
+    CGPreflightListenEventAccess()
   }
 
-  /// Trigger system prompts for Input Monitoring + Accessibility, then show guidance.
-  /// Used by settings and by tap start when permissions are missing.
-  func requestPermissions(forceGuidance: Bool = true) {
-    let listenOK = CGPreflightListenEventAccess()
-    let axOK = AXIsProcessTrusted()
-    if !listenOK {
-      CGRequestListenEventAccess()
+  var hasAccessibilityPermission: Bool {
+    AXIsProcessTrusted()
+  }
+
+  var hasRequiredPermissions: Bool {
+    hasInputMonitoringPermission && hasAccessibilityPermission
+  }
+
+  /// Trigger the system Input Monitoring prompt (does not open System Settings).
+  func requestInputMonitoringPermission() {
+    guard !hasInputMonitoringPermission else { return }
+    CGRequestListenEventAccess()
+    NSLog("ChooseMyMusicPlayer: requested Input Monitoring permission")
+  }
+
+  /// Trigger the system Accessibility prompt (does not open System Settings).
+  func requestAccessibilityPermission() {
+    guard !hasAccessibilityPermission else { return }
+    let opts =
+      [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+      as CFDictionary
+    AXIsProcessTrustedWithOptions(opts)
+    NSLog("ChooseMyMusicPlayer: requested Accessibility permission")
+  }
+
+  /// Request whichever permissions are still missing. Used when starting the tap.
+  func requestMissingPermissions() {
+    if !hasInputMonitoringPermission {
+      requestInputMonitoringPermission()
     }
-    if !axOK {
-      let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-        as CFDictionary
-      AXIsProcessTrustedWithOptions(opts)
-    }
-    NSLog(
-      "ChooseMyMusicPlayer: request permissions listen=%d accessibility=%d",
-      listenOK ? 1 : 0,
-      axOK ? 1 : 0
-    )
-    if forceGuidance || !listenOK || !axOK {
-      promptForPermissions(force: forceGuidance)
+    if !hasAccessibilityPermission {
+      requestAccessibilityPermission()
     }
   }
 
@@ -57,10 +68,8 @@ final class MediaKeyTap {
   func start() -> Bool {
     stop()
 
-    let listenOK = CGPreflightListenEventAccess()
-    let axOK = AXIsProcessTrusted()
-    if !listenOK || !axOK {
-      requestPermissions(forceGuidance: false)
+    if !hasRequiredPermissions {
+      requestMissingPermissions()
       return false
     }
 
@@ -94,7 +103,7 @@ final class MediaKeyTap {
 
     guard let created else {
       NSLog("ChooseMyMusicPlayer: CGEvent.tapCreate failed with permissions granted")
-      promptForPermissions(force: false)
+      requestMissingPermissions()
       return false
     }
 
@@ -142,60 +151,5 @@ final class MediaKeyTap {
     // Tap is only started while ignore-media-key mode is on.
     // Swallow both key-down and key-up so play/pause never reaches the player.
     return nil
-  }
-
-  private func promptForPermissions(force: Bool) {
-    if !force {
-      guard !permissionPrompted else { return }
-      permissionPrompted = true
-    } else {
-      permissionPrompted = true
-    }
-    DispatchQueue.main.async {
-      let listenOK = CGPreflightListenEventAccess()
-      let axOK = AXIsProcessTrusted()
-      let alert = NSAlert()
-      if listenOK && axOK {
-        alert.messageText = "权限已就绪"
-        alert.informativeText = """
-        「输入监控」和「辅助功能」均已允许。
-
-        若刚勾选授权，请完全退出并重新打开本应用后再试屏蔽媒体键。
-        """
-      } else {
-        alert.messageText = "需要「输入监控」和「辅助功能」"
-        alert.informativeText = """
-        屏蔽媒体键时，键盘 / Touch Bar 的播放键需要系统事件监听才能真正吞掉。
-
-        当前状态：
-        • 输入监控：\(listenOK ? "已允许" : "未允许")
-        • 辅助功能：\(axOK ? "已允许" : "未允许")
-
-        请在系统设置里允许这两项后，完全退出并重新打开本应用：
-        • 隐私与安全性 › 输入监控
-        • 隐私与安全性 › 辅助功能
-
-        用仓库 scripts/package-dmg.sh 打包会使用稳定本地签名；授权一次后，后续重装一般不必再勾。若用 Xcode 临时 adhoc 签名覆盖安装，系统会当成新 App，需要重新授权。
-        """
-      }
-      alert.alertStyle = .informational
-      alert.addButton(withTitle: "打开输入监控")
-      alert.addButton(withTitle: "打开辅助功能")
-      alert.addButton(withTitle: "稍后")
-      let result = alert.runModal()
-      if result == .alertFirstButtonReturn {
-        if let url = URL(
-          string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
-        {
-          NSWorkspace.shared.open(url)
-        }
-      } else if result == .alertSecondButtonReturn {
-        if let url = URL(
-          string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        {
-          NSWorkspace.shared.open(url)
-        }
-      }
-    }
   }
 }
