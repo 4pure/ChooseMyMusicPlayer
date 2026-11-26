@@ -11,10 +11,10 @@ Download, extract and move the .app to `/Applications`, then open it. It adds it
 版本号唯一源：`Config/Version.xcconfig`（`make version-bump` / `./scripts/bump-version.sh`）。
 
 ```bash
-make build-mac                      # 或 ./scripts/package-dmg.sh
-./scripts/package-dmg.sh            # installers/ChooseMyMusicPlayer-<VERSION>-universal.dmg
-./scripts/package-dmg.sh arm        # installers/ChooseMyMusicPlayer-<VERSION>-arm.dmg
-./scripts/package-dmg.sh intel      # installers/ChooseMyMusicPlayer-<VERSION>-intel.dmg
+make build-mac                      # 或 ./scripts/package.sh
+./scripts/package.sh            # installers/ChooseMyMusicPlayer-<VERSION>-universal.dmg
+./scripts/package.sh arm        # installers/ChooseMyMusicPlayer-<VERSION>-arm.dmg
+./scripts/package.sh intel      # installers/ChooseMyMusicPlayer-<VERSION>-intel.dmg
 ```
 
 ## Features
